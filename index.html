@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<title>股票盯盘</title>
+
+<script src="https://fastly.jsdelivr.net/npm/text-encoding-polyfill@0.6.7/dist/encoding.min.js"></script>
+
+<style>
+
+body{
+    margin:0;
+    padding:0;
+    background:#111;
+    color:white;
+    font-family:Arial;
+}
+
+.container{
+    display:flex;
+    height:100vh;
+}
+
+.left{
+    width:30%;
+    padding:10px;
+    box-sizing:border-box;
+    border-right:1px solid #333;
+}
+
+.right{
+    flex:1;
+    padding:10px;
+    overflow:auto;
+}
+
+textarea{
+    width:100%;
+    height:75vh;
+    background:#1b1b1b;
+    color:#00ff99;
+    border:none;
+    padding:10px;
+    box-sizing:border-box;
+    font-size:14px;
+}
+
+button{
+    margin-top:10px;
+    margin-right:10px;
+    padding:10px 15px;
+    background:#333;
+    color:white;
+    border:none;
+    cursor:pointer;
+}
+
+table{
+    width:100%;
+    border-collapse:collapse;
+}
+
+th,td{
+    border:1px solid #333;
+    padding:8px;
+    text-align:center;
+}
+
+th{
+    background:#222;
+}
+
+tr:nth-child(even){
+    background:#181818;
+}
+
+input{
+    width:90px;
+    background:#222;
+    color:white;
+    border:1px solid #555;
+    text-align:center;
+}
+
+.highlight1{
+    background:#ff6666 !important;
+    color:black;
+}
+
+.highlight2{
+    background:#ff66cc !important;
+    color:black;
+}
+
+.highlight3{
+    background:#66bbff !important;
+    color:black;
+}
+
+@media (max-width:800px){
+
+.container{
+    flex-direction:column;
+}
+
+.left{
+    width:100%;
+    height:35%;
+}
+
+.right{
+    height:65%;
+}
+
+textarea{
+    height:180px;
+}
+
+table{
+    font-size:12px;
+}
+
+input{
+    width:60px;
+}
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<div class="left">
+
+<h3>股票配置</h3>
+
+<textarea id="config">
+sh600519,1500,1200,1800
+sz000858,120,110,135
+hk00700,360,320,400
+usAAPL,220,200,250
+</textarea>
+
+<br>
+
+<button onclick="build()">加载</button>
+
+<button onclick="saveTxt()">保存TXT</button>
+
+</div>
+
+<div class="right">
+
+<h3>行情</h3>
+
+<table id="table">
+
+<thead>
+<tr>
+<th>代码</th>
+<th>名称</th>
+<th>现价</th>
+<th>目标1</th>
+<th>目标2</th>
+<th>卖价</th>
+<th>偏差%</th>
+</tr>
+</thead>
+
+<tbody></tbody>
+
+</table>
+
+</div>
+
+</div>
+
+<script>
+
+let stocks = []
+
+function build(){
+
+    stocks = []
+
+    let lines = document
+        .getElementById("config")
+        .value
+        .split("\n")
+        .map(x=>x.trim())
+        .filter(x=>x)
+
+    for(let line of lines){
+
+        let p = line.split(",")
+
+        let code = p[0]
+
+        let t1 = parseFloat(p[1] || 0)
+        let t2 = parseFloat(p[2] || 0)
+        let sell = parseFloat(p[3] || 0)
+
+        stocks.push({
+            code,
+            t1:Math.max(t1,t2),
+            t2:Math.min(t1,t2),
+            sell,
+            name:"",
+            price:0,
+            diff:0
+        })
+    }
+
+    updateData()
+}
+
+async function fetchData(codes){
+
+    let url = "https://qt.gtimg.cn/q=" + codes.join(",")
+
+    let res = await fetch(url)
+
+    let buffer = await res.arrayBuffer()
+
+    let decoder = new TextDecoder("gbk")
+
+    let text = decoder.decode(buffer)
+
+    return text
+}
+
+async function updateData(){
+
+    if(stocks.length===0) return
+
+    try{
+
+        let raw = await fetchData(
+            stocks.map(x=>x.code)
+        )
+
+        let quotes = {}
+
+        raw.split(";").forEach(line=>{
+
+            if(!line.includes("_")) return
+
+            try{
+
+                let code = line.split("_")[1].split("=")[0]
+
+                let arr = line.split('"')[1].split("~")
+
+                quotes[code] = {
+                    name:arr[1],
+                    price:parseFloat(arr[3])
+                }
+
+            }catch(e){}
+        })
+
+        stocks.forEach(s=>{
+
+            if(!quotes[s.code]) return
+
+            s.name = quotes[s.code].name
+            s.price = quotes[s.code].price
+
+            let d1 = Math.abs(s.price - s.t1)
+            let d2 = Math.abs(s.price - s.t2)
+            let d3 = Math.abs(s.price - s.sell)
+
+            s.d1 = d1
+            s.d2 = d2
+            s.d3 = d3
+
+            s.diff = Math.min(d1,d2,d3)
+                    / s.price * 100
+        })
+
+        stocks.sort((a,b)=>a.diff-b.diff)
+
+        render()
+
+    }catch(e){
+        console.log(e)
+    }
+}
+
+function render(){
+
+    let tbody = document.querySelector("#table tbody")
+
+    tbody.innerHTML = ""
+
+    stocks.forEach(s=>{
+
+        let tr = document.createElement("tr")
+
+        let c1 = ""
+        let c2 = ""
+        let c3 = ""
+
+        let min = Math.min(s.d1,s.d2,s.d3)
+
+        if(min===s.d1) c1="highlight1"
+        else if(min===s.d2) c2="highlight2"
+        else c3="highlight3"
+
+        tr.innerHTML = `
+
+        <td>${s.code}</td>
+
+        <td>${s.name}</td>
+
+        <td>${s.price.toFixed(2)}</td>
+
+        <td class="${c1}">
+            <input type="number"
+            value="${s.t1}"
+            onchange="s.t1=parseFloat(this.value)">
+        </td>
+
+        <td class="${c2}">
+            <input type="number"
+            value="${s.t2}"
+            onchange="s.t2=parseFloat(this.value)">
+        </td>
+
+        <td class="${c3}">
+            <input type="number"
+            value="${s.sell}"
+            onchange="s.sell=parseFloat(this.value)">
+        </td>
+
+        <td>${s.diff.toFixed(2)}%</td>
+        `
+
+        tbody.appendChild(tr)
+
+    })
+}
+
+function saveTxt(){
+
+    let text = stocks.map(s=>
+        `${s.code},${s.t1},${s.t2},${s.sell}`
+    ).join("\n")
+
+    let blob = new Blob([text])
+
+    let a = document.createElement("a")
+
+    a.href = URL.createObjectURL(blob)
+
+    a.download = "stocks.txt"
+
+    a.click()
+}
+
+build()
+
+setInterval(updateData,1000)
+
+</script>
+
+</body>
+</html>
